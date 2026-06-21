@@ -13,7 +13,7 @@ async function getObjectById(id) {
   return ObjectDocument.findById(id);
 }
 
-async function listObjects(collection, { page = 1, limit = 20, isPublic, app, tags, refs } = {}) {
+async function listObjects(collection, { page = 1, limit = 20, isPublic, app, tags, refs, extraFilter } = {}) {
   const filter = { collectionName: collection };
   if (isPublic !== undefined) filter.isPublic = isPublic;
   if (app) filter.app = app;
@@ -24,6 +24,9 @@ async function listObjects(collection, { page = 1, limit = 20, isPublic, app, ta
       filter[`refs.${key}`] = value;
     }
   }
+  // Additive ACL fragment (e.g. membership $or) merged from the caller — see
+  // classService.membershipFilterFor. Restricts, never widens, the result set.
+  if (extraFilter && typeof extraFilter === 'object') Object.assign(filter, extraFilter);
 
   const skip = (page - 1) * limit;
   const [objects, total] = await Promise.all([
@@ -36,13 +39,15 @@ async function listObjects(collection, { page = 1, limit = 20, isPublic, app, ta
 
 // Searches data fields with equality filters.
 // For indexed lookups on foreign keys use listObjects with refs instead.
-async function searchObjects(collection, query, { page = 1, limit = 20, isPublicOnly = false } = {}) {
+async function searchObjects(collection, query, { page = 1, limit = 20, isPublicOnly = false, extraFilter } = {}) {
   const filter = { collectionName: collection };
   if (isPublicOnly) filter.isPublic = true;
 
   for (const [key, value] of Object.entries(query)) {
     filter[`data.${key}`] = value;
   }
+  // Additive membership ACL fragment (see classService.membershipFilterFor).
+  if (extraFilter && typeof extraFilter === 'object') Object.assign(filter, extraFilter);
 
   const skip = (page - 1) * limit;
   const [objects, total] = await Promise.all([

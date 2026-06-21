@@ -9,6 +9,12 @@ const mongoose = require('mongoose');
 //   - Empty role list for an operation          → no additional restriction beyond
 //                                                  that operation's baseline auth.
 //   - Non-empty role list                       → caller must hold one of the roles.
+//
+// membershipField (optional) layers a per-object member check on top of the role
+// ACL: a dot-path inside `data` naming an array of user ids (the JWT `sub`). When
+// set, a non-admin JWT caller may read/edit an object only if their `sub` is in
+// that array (admin role and API-key bypass; public objects stay readable). null
+// / empty → role ACL only (backwards compatible). See services/classService.
 const classDefinitionSchema = new mongoose.Schema(
   {
     namespace: {
@@ -28,6 +34,11 @@ const classDefinitionSchema = new mongoose.Schema(
     editRoles: {
       type: [String],
       default: [],
+    },
+    membershipField: {
+      type: String,
+      default: null,
+      trim: true,
     },
     app: {
       type: String,
