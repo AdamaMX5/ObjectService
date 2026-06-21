@@ -35,11 +35,31 @@ async function fetchJwtPublicKey() {
   }
 }
 
+// Builds the jwt.verify options. The algorithm is always pinned to RS256
+// (prevents alg:none and RS/HS confusion). issuer/audience are only enforced
+// when the corresponding env vars are set, so turning them on is an opt-in,
+// backwards-compatible step — enable ONLY after confirming AuthService emits
+// matching iss/aud claims, otherwise every token would be rejected. See issue #3.
+function buildVerifyOptions(env = process.env) {
+  const options = { algorithms: ['RS256'] };
+
+  if (env.JWT_ISSUER) {
+    options.issuer = env.JWT_ISSUER;
+  }
+  if (env.JWT_AUDIENCE) {
+    const audiences = env.JWT_AUDIENCE.split(',').map((a) => a.trim()).filter(Boolean);
+    if (audiences.length) {
+      options.audience = audiences.length === 1 ? audiences[0] : audiences;
+    }
+  }
+  return options;
+}
+
 function verifyJwt(token) {
   if (!cachedPublicKey) {
     throw new Error('JWT public key not available');
   }
-  return jwt.verify(token, cachedPublicKey, { algorithms: ['RS256'] });
+  return jwt.verify(token, cachedPublicKey, buildVerifyOptions());
 }
 
 function requireAuth(req, res, next) {
@@ -82,4 +102,4 @@ function optionalAuth(req, res, next) {
   next();
 }
 
-module.exports = { fetchJwtPublicKey, verifyJwt, requireAuth, requireAdmin, optionalAuth };
+module.exports = { fetchJwtPublicKey, verifyJwt, buildVerifyOptions, requireAuth, requireAdmin, optionalAuth };
