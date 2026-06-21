@@ -21,6 +21,38 @@ async function startApp() {
   app.use(express.json({ limit: '10mb' }));
 
   await connectDatabase();
+
+  // Opt-in legacy data migration (issue #5). RUN_LEGACY_MIGRATION=true migrates
+  // old type/appId docs to collectionName/app before the service accepts requests;
+  // =dry only logs how many docs would be migrated. Idempotent and guarded against
+  // concurrent replicas. A failure is logged but does not block startup — the lock
+  // is marked failed so a later boot retries.
+  const migrateFlag = (process.env.RUN_LEGACY_MIGRATION || '').toLowerCase();
+  if (migrateFlag === 'true' || migrateFlag === 'dry') {
+    const dryRun = migrateFlag === 'dry';
+    const { runLegacyMigrationOnce } = require('./migrations/legacyObjectFields');
+    console.log(`[app] running legacy object migration${dryRun ? ' (dry run)' : ''}...`);
+    try {
+      const res = await runLegacyMigrationOnce({ dryRun });
+      if (res.ran) {
+        console.log(
+          `[app] legacy migration: migrated ${res.migrated} of ${res.matched} legacy doc(s) ` +
+            `(${res.publicCount} isPublic:true → now anonymously readable)`
+        );
+      } else if (res.dryRun) {
+        console.log(
+          `[app] legacy migration (dry run): ${res.matched} doc(s) would be migrated, ` +
+            `${res.publicCount} of them isPublic:true → would become anonymously readable. ` +
+            `Register restrictive classes for sensitive namespaces before enabling.`
+        );
+      } else {
+        console.log(`[app] legacy migration skipped — ${res.reason}`);
+      }
+    } catch (err) {
+      console.error('[app] legacy migration failed, continuing startup:', err.message);
+    }
+  }
+
   await fetchJwtPublicKey();
 
   // Start cross-instance class-ACL cache invalidation (no-op fallback to TTL on
