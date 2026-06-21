@@ -1,8 +1,17 @@
 const ClassDefinition = require('../models/ClassDefinition');
-const { hasAnyRole } = require('../utils/roles');
+const { hasAnyRole, isAdmin } = require('../utils/roles');
 
 // Maps the abstract operation to the role list that gates it.
 const OP_ROLE_FIELD = { read: 'readRoles', write: 'writeRoles', edit: 'editRoles' };
+
+// Resolves a dot-path inside a plain object, e.g. getByPath(doc.data, "a.b").
+// Returns undefined if any segment is missing. Used to read the membership array.
+function getByPath(obj, path) {
+  if (!obj || !path) return undefined;
+  return String(path)
+    .split('.')
+    .reduce((acc, key) => (acc == null ? undefined : acc[key]), obj);
+}
 
 // In-memory cache: namespace → { def, expires }. Class definitions change rarely
 // and every object request needs a lookup, so cache them with a short TTL.
@@ -150,7 +159,20 @@ function normalizeRoles(roles) {
 
 // Creates or updates a class definition (idempotent upsert keyed on namespace).
 // Omitted role fields keep their previous value on update / default to [] on create.
-async function upsertClass(namespace, { readRoles, writeRoles, editRoles, app } = {}, actor = null) {
+// Normalizes the optional membership field path: trims, and treats an empty
+// string as "unset" (null) so callers can clear it. undefined → leave unchanged.
+function normalizeMembershipField(membershipField) {
+  if (membershipField === undefined) return undefined;
+  if (membershipField === null) return null;
+  const trimmed = String(membershipField).trim();
+  return trimmed === '' ? null : trimmed;
+}
+
+async function upsertClass(
+  namespace,
+  { readRoles, writeRoles, editRoles, membershipField, app } = {},
+  actor = null
+) {
   if (!namespace || !String(namespace).trim()) {
     throw Object.assign(new Error('"namespace" is required'), { status: 400 });
   }
@@ -160,9 +182,11 @@ async function upsertClass(namespace, { readRoles, writeRoles, editRoles, app } 
   const normRead = normalizeRoles(readRoles);
   const normWrite = normalizeRoles(writeRoles);
   const normEdit = normalizeRoles(editRoles);
+  const normMembership = normalizeMembershipField(membershipField);
   if (normRead !== undefined) set.readRoles = normRead;
   if (normWrite !== undefined) set.writeRoles = normWrite;
   if (normEdit !== undefined) set.editRoles = normEdit;
+  if (normMembership !== undefined) set.membershipField = normMembership;
   if (app !== undefined) set.app = app;
 
   const def = await ClassDefinition.findOneAndUpdate(
@@ -215,6 +239,41 @@ function decideAccess(def, operation, user, isApiKey = false) {
   return null;
 }
 
+// Pure per-object membership decision — layered ON TOP of decideAccess. Only
+// relevant for read/edit of a concrete object. Returns null when allowed, or an
+// Error (with .status) to throw. No I/O, so it is exhaustively unit-testable.
+//
+//   - membershipField unset on the class → null (role ACL only, unchanged).
+//   - operation 'write' (create)         → null (no object yet; gated by roles).
+//   - isApiKey                           → null (trusted internal call).
+//   - admin role                         → null (moderation: edit/manage members).
+//   - read of an isPublic object         → null (public objects stay readable).
+//   - otherwise the caller's `sub` must be in the object's membership array,
+//     else 403 (or 401 if unauthenticated).
+function decideMembership(def, operation, user, doc, isApiKey = false) {
+  if (isApiKey) return null;
+  if (!def || !def.membershipField) return null;
+  if (operation === 'write') return null;
+  if (isAdmin(user)) return null;
+  if (operation === 'read' && doc && doc.isPublic === true) return null;
+
+  if (!user) {
+    return Object.assign(
+      new Error(`Authentication required to ${operation} "${def.namespace}"`),
+      { status: 401 }
+    );
+  }
+
+  const members = getByPath(doc?.data, def.membershipField);
+  const list = Array.isArray(members) ? members.map((m) => String(m)) : [];
+  if (user.sub != null && list.includes(String(user.sub))) return null;
+
+  return Object.assign(
+    new Error(`Membership required to ${operation} "${def.namespace}"`),
+    { status: 403 }
+  );
+}
+
 // Throws a 403 (or 401) error if the caller may not perform `operation` on
 // `namespace`. Returns silently when access is allowed.
 async function authorize({ namespace, operation, user, isApiKey = false }) {
@@ -225,6 +284,39 @@ async function authorize({ namespace, operation, user, isApiKey = false }) {
   if (denial) throw denial;
 }
 
+// Role ACL + per-object membership in one call, for single-object read/edit.
+// The caller loads `doc` first (needed for the membership and isPublic checks).
+async function authorizeObject({ namespace, operation, user, isApiKey = false, doc }) {
+  if (isApiKey) return;
+
+  const def = await getClass(namespace);
+  const roleDenial = decideAccess(def, operation, user, isApiKey);
+  if (roleDenial) throw roleDenial;
+  const memberDenial = decideMembership(def, operation, user, doc, isApiKey);
+  if (memberDenial) throw memberDenial;
+}
+
+// Builds an additive Mongo filter fragment that restricts list/search results to
+// objects the caller may read under the membership ACL. Returns null when no
+// membership filtering applies (no class, no membershipField, admin, or API-key)
+// — i.e. the caller sees everything the baseline query already allows.
+//
+// For a non-admin authenticated caller: only objects where they are a member OR
+// that are public. An efficient query needs a data index on the membership field
+// (see admin POST /admin/indexes).
+async function membershipFilterFor({ namespace, user, isApiKey = false }) {
+  if (isApiKey) return null;
+  const def = await getClass(namespace);
+  if (!def || !def.membershipField) return null;
+  if (isAdmin(user)) return null;
+
+  const or = [{ isPublic: true }];
+  if (user && user.sub != null) {
+    or.push({ [`data.${def.membershipField}`]: String(user.sub) });
+  }
+  return { $or: or };
+}
+
 module.exports = {
   getClass,
   upsertClass,
@@ -232,7 +324,10 @@ module.exports = {
   getClassByNamespace,
   deleteClass,
   authorize,
+  authorizeObject,
+  membershipFilterFor,
   decideAccess,
+  decideMembership,
   invalidate,
   invalidateAll,
   startCacheInvalidation,

@@ -42,6 +42,12 @@ const typeDefs = `#graphql
     readRoles: [String!]!
     writeRoles: [String!]!
     editRoles: [String!]!
+    """
+    Optional dot-path inside `data` naming an array of member user ids (JWT sub).
+    When set, a non-admin JWT caller may read/edit an object only if their sub is
+    in that array (admin role and API-key bypass; public objects stay readable).
+    """
+    membershipField: String
     app: String
     createdBy: String
     updatedBy: String
@@ -149,6 +155,7 @@ const typeDefs = `#graphql
       readRoles: [String!]
       writeRoles: [String!]
       editRoles: [String!]
+      membershipField: String
       app: String
     ): ClassDefinition!
 

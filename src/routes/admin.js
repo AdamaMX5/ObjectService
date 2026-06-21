@@ -63,15 +63,15 @@ router.delete('/indexes/:name', requireAdmin, async (req, res, next) => {
 // --- Class / namespace ACL management ---
 
 // POST /admin/classes — create or update a class definition (upsert on namespace)
-// Body: { namespace*, readRoles?, writeRoles?, editRoles?, app? }
+// Body: { namespace*, readRoles?, writeRoles?, editRoles?, membershipField?, app? }
 router.post('/classes', requireAdmin, async (req, res, next) => {
   try {
-    const { namespace, readRoles, writeRoles, editRoles, app } = req.body;
+    const { namespace, readRoles, writeRoles, editRoles, membershipField, app } = req.body;
     if (!namespace) return res.status(400).json({ error: '"namespace" is required' });
 
     const def = await classSvc.upsertClass(
       namespace,
-      { readRoles, writeRoles, editRoles, app },
+      { readRoles, writeRoles, editRoles, membershipField, app },
       req.user?.sub ?? null
     );
     res.status(201).json(def);

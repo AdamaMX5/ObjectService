@@ -46,6 +46,8 @@ const resolvers = {
       const doc = await svc.getObject(collection, id);
       if (!doc) return null;
       if (!doc.isPublic && !user) throw new Error('Authentication required to access private objects');
+      // Per-object membership ACL (no-op unless the class defines membershipField).
+      await classSvc.authorizeObject({ namespace: collection, operation: 'read', user, doc });
       return doc;
     },
 
@@ -61,15 +63,18 @@ const resolvers = {
       if (tags?.length) filter.tags = tags;
       if (refs) filter.refs = refs;
 
-      return svc.listObjects(collection, { page, limit: Math.min(limit, 100), ...filter });
+      const extraFilter = await classSvc.membershipFilterFor({ namespace: collection, user });
+      return svc.listObjects(collection, { page, limit: Math.min(limit, 100), ...filter, extraFilter });
     },
 
     searchObjects: async (_, { collection, query, page = 1, limit = 20 }, { user }) => {
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
+      const extraFilter = await classSvc.membershipFilterFor({ namespace: collection, user });
       return svc.searchObjects(collection, query, {
         page,
         limit: Math.min(limit, 100),
         isPublicOnly: !user,
+        extraFilter,
       });
     },
 
@@ -105,7 +110,7 @@ const resolvers = {
       requireUser(user);
       const existing = await svc.getObjectById(id);
       if (!existing) throw new Error('Object not found');
-      await classSvc.authorize({ namespace: existing.collectionName, operation: 'edit', user });
+      await classSvc.authorizeObject({ namespace: existing.collectionName, operation: 'edit', user, doc: existing });
       const doc = await svc.updateObject(existing.collectionName, id, { data, refs, isPublic, app, tags, updatedBy: user.sub });
       return doc;
     },
@@ -115,7 +120,7 @@ const resolvers = {
       if (!data && !refs) throw new Error('"data" or "refs" is required');
       const existing = await svc.getObjectById(id);
       if (!existing) throw new Error('Object not found');
-      await classSvc.authorize({ namespace: existing.collectionName, operation: 'edit', user });
+      await classSvc.authorizeObject({ namespace: existing.collectionName, operation: 'edit', user, doc: existing });
       const doc = await svc.patchObject(existing.collectionName, id, { data, refs, merge, updatedBy: user.sub });
       return doc;
     },
@@ -124,7 +129,7 @@ const resolvers = {
       requireUser(user);
       const existing = await svc.getObjectById(id);
       if (!existing) return false;
-      await classSvc.authorize({ namespace: existing.collectionName, operation: 'edit', user });
+      await classSvc.authorizeObject({ namespace: existing.collectionName, operation: 'edit', user, doc: existing });
       return svc.deleteObject(existing.collectionName, id);
     },
 
@@ -138,9 +143,9 @@ const resolvers = {
       return svc.dropIndex(name);
     },
 
-    setClass: async (_, { namespace, readRoles, writeRoles, editRoles, app }, { user }) => {
+    setClass: async (_, { namespace, readRoles, writeRoles, editRoles, membershipField, app }, { user }) => {
       requireAdminUser(user);
-      return classSvc.upsertClass(namespace, { readRoles, writeRoles, editRoles, app }, user.sub);
+      return classSvc.upsertClass(namespace, { readRoles, writeRoles, editRoles, membershipField, app }, user.sub);
     },
 
     deleteClass: async (_, { namespace }, { user }) => {

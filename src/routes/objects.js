@@ -4,6 +4,7 @@ const { optionalAuth } = require('../middleware/auth');
 const { requireApiKeyOrAuth } = require('../middleware/apiKey');
 const { enforceClassAcl } = require('../middleware/classAcl');
 const svc = require('../services/objectService');
+const classSvc = require('../services/classService');
 
 // GET /objects/:collection
 // Query params:
@@ -24,10 +25,19 @@ router.get('/:collection', optionalAuth, enforceClassAcl('read'), async (req, re
     if (tags) filter.tags = tags.split(',');
     if (ref && typeof ref === 'object') filter.refs = ref;
 
+    // Per-object membership ACL (when the class defines membershipField):
+    // restrict the listing to objects the caller is a member of (or public).
+    const extraFilter = await classSvc.membershipFilterFor({
+      namespace: req.params.collection,
+      user: req.user,
+      isApiKey: req.isApiKeyAuth === true,
+    });
+
     const result = await svc.listObjects(req.params.collection, {
       page: parseInt(page),
       limit: Math.min(parseInt(limit), 100),
       ...filter,
+      extraFilter,
     });
     res.json(result);
   } catch (err) {
@@ -43,6 +53,14 @@ router.get('/:collection/:id', optionalAuth, enforceClassAcl('read'), async (req
     if (!doc.isPublic && !req.user) {
       return res.status(403).json({ error: 'Authentication required to access private objects' });
     }
+    // Per-object membership ACL (no-op unless the class defines membershipField).
+    await classSvc.authorizeObject({
+      namespace: req.params.collection,
+      operation: 'read',
+      user: req.user,
+      isApiKey: req.isApiKeyAuth === true,
+      doc,
+    });
     res.json(doc);
   } catch (err) {
     next(err);
@@ -76,6 +94,17 @@ router.put('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), asy
     const { data, refs, isPublic, app, tags } = req.body;
     if (!data) return res.status(400).json({ error: '"data" is required' });
 
+    const existing = await svc.getObject(req.params.collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Object not found' });
+    // Per-object membership ACL (no-op unless the class defines membershipField).
+    await classSvc.authorizeObject({
+      namespace: req.params.collection,
+      operation: 'edit',
+      user: req.user,
+      isApiKey: req.isApiKeyAuth === true,
+      doc: existing,
+    });
+
     const doc = await svc.updateObject(req.params.collection, req.params.id, {
       data,
       refs,
@@ -99,6 +128,17 @@ router.patch('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), a
     const { data, refs, merge = true } = req.body;
     if (!data && !refs) return res.status(400).json({ error: '"data" or "refs" is required' });
 
+    const existing = await svc.getObject(req.params.collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Object not found' });
+    // Per-object membership ACL (no-op unless the class defines membershipField).
+    await classSvc.authorizeObject({
+      namespace: req.params.collection,
+      operation: 'edit',
+      user: req.user,
+      isApiKey: req.isApiKeyAuth === true,
+      doc: existing,
+    });
+
     const doc = await svc.patchObject(req.params.collection, req.params.id, {
       data,
       refs,
@@ -115,6 +155,17 @@ router.patch('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), a
 // DELETE /objects/:collection/:id
 router.delete('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), async (req, res, next) => {
   try {
+    const existing = await svc.getObject(req.params.collection, req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Object not found' });
+    // Per-object membership ACL (no-op unless the class defines membershipField).
+    await classSvc.authorizeObject({
+      namespace: req.params.collection,
+      operation: 'edit',
+      user: req.user,
+      isApiKey: req.isApiKeyAuth === true,
+      doc: existing,
+    });
+
     const deleted = await svc.deleteObject(req.params.collection, req.params.id);
     if (!deleted) return res.status(404).json({ error: 'Object not found' });
     res.status(204).send();
