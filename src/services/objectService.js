@@ -7,6 +7,12 @@ async function getObject(collection, id) {
   return ObjectDocument.findOne({ _id: id, collectionName: collection });
 }
 
+// Lookup by id only — used to resolve a document's namespace for ACL checks
+// on mutations that address an object by id alone (update/patch/delete).
+async function getObjectById(id) {
+  return ObjectDocument.findById(id);
+}
+
 async function listObjects(collection, { page = 1, limit = 20, isPublic, app, tags, refs } = {}) {
   const filter = { collectionName: collection };
   if (isPublic !== undefined) filter.isPublic = isPublic;
@@ -61,7 +67,11 @@ async function createObject(collection, { data, refs = {}, isPublic = false, app
   return doc.save();
 }
 
-async function updateObject(id, { data, refs, isPublic, app, tags, updatedBy }) {
+// All mutate-by-id operations are scoped by collectionName so the URL namespace
+// must match the object's real collection. This keeps the per-collection ACL
+// (checked against the URL namespace) sound — an object in a protected collection
+// cannot be edited/deleted by addressing it through a different, unprotected one.
+async function updateObject(collection, id, { data, refs, isPublic, app, tags, updatedBy }) {
   const set = { updatedBy };
   if (data !== undefined) set.data = data;
   if (refs !== undefined) set.refs = refs;
@@ -69,11 +79,15 @@ async function updateObject(id, { data, refs, isPublic, app, tags, updatedBy }) 
   if (app !== undefined) set.app = app;
   if (tags !== undefined) set.tags = tags;
 
-  return ObjectDocument.findByIdAndUpdate(id, { $set: set }, { new: true, runValidators: true });
+  return ObjectDocument.findOneAndUpdate(
+    { _id: id, collectionName: collection },
+    { $set: set },
+    { new: true, runValidators: true }
+  );
 }
 
-async function patchObject(id, { data, refs, merge = true, updatedBy }) {
-  const doc = await ObjectDocument.findById(id);
+async function patchObject(collection, id, { data, refs, merge = true, updatedBy }) {
+  const doc = await ObjectDocument.findOne({ _id: id, collectionName: collection });
   if (!doc) return null;
 
   if (data !== undefined) {
@@ -86,8 +100,8 @@ async function patchObject(id, { data, refs, merge = true, updatedBy }) {
   return doc.save();
 }
 
-async function deleteObject(id) {
-  const result = await ObjectDocument.findByIdAndDelete(id);
+async function deleteObject(collection, id) {
+  const result = await ObjectDocument.findOneAndDelete({ _id: id, collectionName: collection });
   return !!result;
 }
 
@@ -130,6 +144,7 @@ async function dropIndex(name) {
 
 module.exports = {
   getObject,
+  getObjectById,
   listObjects,
   searchObjects,
   createObject,

@@ -33,6 +33,22 @@ const typeDefs = `#graphql
     unique: Boolean!
   }
 
+  """
+  Per-collection role ACL. Empty role list = no restriction beyond the
+  operation's baseline auth; a missing class = no role check at all.
+  """
+  type ClassDefinition {
+    namespace: String!
+    readRoles: [String!]!
+    writeRoles: [String!]!
+    editRoles: [String!]!
+    app: String
+    createdBy: String
+    updatedBy: String
+    createdAt: String
+    updatedAt: String
+  }
+
   type Query {
     """Get a single object by collection and ID."""
     getObject(collection: String!, id: ID!): ObjectDocument
@@ -69,6 +85,12 @@ const typeDefs = `#graphql
 
     """List all MongoDB indexes on the ObjectDocument collection. Requires admin role."""
     listIndexes: [IndexInfo!]!
+
+    """List all registered class/namespace ACL definitions. Requires admin role."""
+    listClasses: [ClassDefinition!]!
+
+    """Get a single class definition by namespace. Requires admin role."""
+    getClass(namespace: String!): ClassDefinition
   }
 
   type Mutation {
@@ -117,6 +139,21 @@ const typeDefs = `#graphql
 
     """Drop an index by name. Requires admin role."""
     dropIndex(name: String!): Boolean!
+
+    """
+    Create or update a class/namespace ACL definition (upsert on namespace).
+    Requires admin role.
+    """
+    setClass(
+      namespace: String!
+      readRoles: [String!]
+      writeRoles: [String!]
+      editRoles: [String!]
+      app: String
+    ): ClassDefinition!
+
+    """Delete a class definition by namespace (namespace becomes ungated). Requires admin role."""
+    deleteClass(namespace: String!): Boolean!
   }
 `;
 

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { requireAdmin, fetchJwtPublicKey } = require('../middleware/auth');
 const svc = require('../services/objectService');
+const classSvc = require('../services/classService');
 
 // GET /admin/collections
 router.get('/collections', requireAdmin, async (req, res, next) => {
@@ -54,6 +55,58 @@ router.delete('/indexes/:name', requireAdmin, async (req, res, next) => {
   try {
     await svc.dropIndex(req.params.name);
     res.json({ message: `Index "${req.params.name}" dropped` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Class / namespace ACL management ---
+
+// POST /admin/classes — create or update a class definition (upsert on namespace)
+// Body: { namespace*, readRoles?, writeRoles?, editRoles?, app? }
+router.post('/classes', requireAdmin, async (req, res, next) => {
+  try {
+    const { namespace, readRoles, writeRoles, editRoles, app } = req.body;
+    if (!namespace) return res.status(400).json({ error: '"namespace" is required' });
+
+    const def = await classSvc.upsertClass(
+      namespace,
+      { readRoles, writeRoles, editRoles, app },
+      req.user?.sub ?? null
+    );
+    res.status(201).json(def);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /admin/classes — list all registered classes
+router.get('/classes', requireAdmin, async (req, res, next) => {
+  try {
+    const classes = await classSvc.listClasses();
+    res.json({ classes });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /admin/classes/:namespace — single class definition
+router.get('/classes/:namespace', requireAdmin, async (req, res, next) => {
+  try {
+    const def = await classSvc.getClassByNamespace(req.params.namespace);
+    if (!def) return res.status(404).json({ error: 'Class not found' });
+    res.json(def);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /admin/classes/:namespace — remove a class (namespace becomes ungated)
+router.delete('/classes/:namespace', requireAdmin, async (req, res, next) => {
+  try {
+    const deleted = await classSvc.deleteClass(req.params.namespace);
+    if (!deleted) return res.status(404).json({ error: 'Class not found' });
+    res.json({ message: `Class "${req.params.namespace}" deleted` });
   } catch (err) {
     next(err);
   }

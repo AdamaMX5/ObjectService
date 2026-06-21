@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { optionalAuth } = require('../middleware/auth');
 const { requireApiKeyOrAuth } = require('../middleware/apiKey');
+const { enforceClassAcl } = require('../middleware/classAcl');
 const svc = require('../services/objectService');
 
 // GET /objects/:collection
@@ -9,7 +10,7 @@ const svc = require('../services/objectService');
 //   page, limit, app, tags (comma-separated), isPublic
 //   ref[key]=value  — foreign-key filter via indexed refs field
 //                     e.g. ?ref[carId]=abc123&ref[userId]=xyz
-router.get('/:collection', optionalAuth, async (req, res, next) => {
+router.get('/:collection', optionalAuth, enforceClassAcl('read'), async (req, res, next) => {
   try {
     const { page = 1, limit = 20, app, tags, isPublic, ref } = req.query;
     const filter = {};
@@ -35,7 +36,7 @@ router.get('/:collection', optionalAuth, async (req, res, next) => {
 });
 
 // GET /objects/:collection/:id
-router.get('/:collection/:id', optionalAuth, async (req, res, next) => {
+router.get('/:collection/:id', optionalAuth, enforceClassAcl('read'), async (req, res, next) => {
   try {
     const doc = await svc.getObject(req.params.collection, req.params.id);
     if (!doc) return res.status(404).json({ error: 'Object not found' });
@@ -50,7 +51,7 @@ router.get('/:collection/:id', optionalAuth, async (req, res, next) => {
 
 // POST /objects/:collection
 // Body: { data, refs?, isPublic?, app?, tags? }
-router.post('/:collection', requireApiKeyOrAuth, async (req, res, next) => {
+router.post('/:collection', requireApiKeyOrAuth, enforceClassAcl('write'), async (req, res, next) => {
   try {
     const { data, refs, isPublic, app, tags } = req.body;
     if (!data) return res.status(400).json({ error: '"data" is required' });
@@ -70,12 +71,12 @@ router.post('/:collection', requireApiKeyOrAuth, async (req, res, next) => {
 });
 
 // PUT /objects/:collection/:id — full replacement
-router.put('/:collection/:id', requireApiKeyOrAuth, async (req, res, next) => {
+router.put('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), async (req, res, next) => {
   try {
     const { data, refs, isPublic, app, tags } = req.body;
     if (!data) return res.status(400).json({ error: '"data" is required' });
 
-    const doc = await svc.updateObject(req.params.id, {
+    const doc = await svc.updateObject(req.params.collection, req.params.id, {
       data,
       refs,
       isPublic,
@@ -93,12 +94,12 @@ router.put('/:collection/:id', requireApiKeyOrAuth, async (req, res, next) => {
 // PATCH /objects/:collection/:id — partial update
 // merge=true (default): shallow-merges data and refs into existing values
 // merge=false: replaces data/refs entirely
-router.patch('/:collection/:id', requireApiKeyOrAuth, async (req, res, next) => {
+router.patch('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), async (req, res, next) => {
   try {
     const { data, refs, merge = true } = req.body;
     if (!data && !refs) return res.status(400).json({ error: '"data" or "refs" is required' });
 
-    const doc = await svc.patchObject(req.params.id, {
+    const doc = await svc.patchObject(req.params.collection, req.params.id, {
       data,
       refs,
       merge,
@@ -112,9 +113,9 @@ router.patch('/:collection/:id', requireApiKeyOrAuth, async (req, res, next) => 
 });
 
 // DELETE /objects/:collection/:id
-router.delete('/:collection/:id', requireApiKeyOrAuth, async (req, res, next) => {
+router.delete('/:collection/:id', requireApiKeyOrAuth, enforceClassAcl('edit'), async (req, res, next) => {
   try {
-    const deleted = await svc.deleteObject(req.params.id);
+    const deleted = await svc.deleteObject(req.params.collection, req.params.id);
     if (!deleted) return res.status(404).json({ error: 'Object not found' });
     res.status(204).send();
   } catch (err) {

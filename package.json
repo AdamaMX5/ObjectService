@@ -7,8 +7,9 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "start": "node -e \"require("./src/app").startApp()\"",
-    "dev": "nodemon server.js"
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@apollo/server": "^4.11.0",

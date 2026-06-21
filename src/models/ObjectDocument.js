@@ -55,4 +55,8 @@ objectDocumentSchema.index({ collectionName: 1, tags: 1 });
 // combines this index with the collectionName index via index intersection.
 objectDocumentSchema.index({ 'refs.$**': 1 });
 
-module.exports = mongoose.model('ObjectDocument', objectDocumentSchema);
+// Bound to the existing "objects" collection so the modular app reads/writes the
+// same physical collection the previous monolithic server.js used. NOTE: legacy
+// documents were keyed on `type`/`appId`; this schema queries `collectionName`/`app`,
+// so old docs remain stored but require a data migration to surface through the new API.
+module.exports = mongoose.model('ObjectDocument', objectDocumentSchema, 'objects');

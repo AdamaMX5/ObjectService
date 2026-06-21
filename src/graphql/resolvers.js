@@ -1,5 +1,6 @@
 const { GraphQLScalarType, Kind } = require('graphql');
 const svc = require('../services/objectService');
+const classSvc = require('../services/classService');
 
 function parseLiteral(ast) {
   switch (ast.kind) {
@@ -40,6 +41,7 @@ const resolvers = {
 
   Query: {
     getObject: async (_, { collection, id }, { user }) => {
+      await classSvc.authorize({ namespace: collection, operation: 'read', user });
       const doc = await svc.getObject(collection, id);
       if (!doc) return null;
       if (!doc.isPublic && !user) throw new Error('Authentication required to access private objects');
@@ -47,6 +49,7 @@ const resolvers = {
     },
 
     listObjects: async (_, { collection, page = 1, limit = 20, isPublic, app, tags, refs }, { user }) => {
+      await classSvc.authorize({ namespace: collection, operation: 'read', user });
       const filter = {};
       if (!user) {
         filter.isPublic = true;
@@ -61,6 +64,7 @@ const resolvers = {
     },
 
     searchObjects: async (_, { collection, query, page = 1, limit = 20 }, { user }) => {
+      await classSvc.authorize({ namespace: collection, operation: 'read', user });
       return svc.searchObjects(collection, query, {
         page,
         limit: Math.min(limit, 100),
@@ -77,32 +81,50 @@ const resolvers = {
       requireAdminUser(user);
       return svc.listIndexes();
     },
+
+    listClasses: async (_, __, { user }) => {
+      requireAdminUser(user);
+      return classSvc.listClasses();
+    },
+
+    getClass: async (_, { namespace }, { user }) => {
+      requireAdminUser(user);
+      return classSvc.getClassByNamespace(namespace);
+    },
   },
 
   Mutation: {
     createObject: async (_, { collection, data, refs, isPublic = false, app, tags = [] }, { user }) => {
       requireUser(user);
+      await classSvc.authorize({ namespace: collection, operation: 'write', user });
       return svc.createObject(collection, { data, refs, isPublic, app, tags, createdBy: user.sub });
     },
 
     updateObject: async (_, { id, data, refs, isPublic, app, tags }, { user }) => {
       requireUser(user);
-      const doc = await svc.updateObject(id, { data, refs, isPublic, app, tags, updatedBy: user.sub });
-      if (!doc) throw new Error('Object not found');
+      const existing = await svc.getObjectById(id);
+      if (!existing) throw new Error('Object not found');
+      await classSvc.authorize({ namespace: existing.collectionName, operation: 'edit', user });
+      const doc = await svc.updateObject(existing.collectionName, id, { data, refs, isPublic, app, tags, updatedBy: user.sub });
       return doc;
     },
 
     patchObject: async (_, { id, data, refs, merge = true }, { user }) => {
       requireUser(user);
       if (!data && !refs) throw new Error('"data" or "refs" is required');
-      const doc = await svc.patchObject(id, { data, refs, merge, updatedBy: user.sub });
-      if (!doc) throw new Error('Object not found');
+      const existing = await svc.getObjectById(id);
+      if (!existing) throw new Error('Object not found');
+      await classSvc.authorize({ namespace: existing.collectionName, operation: 'edit', user });
+      const doc = await svc.patchObject(existing.collectionName, id, { data, refs, merge, updatedBy: user.sub });
       return doc;
     },
 
     deleteObject: async (_, { id }, { user }) => {
       requireUser(user);
-      return svc.deleteObject(id);
+      const existing = await svc.getObjectById(id);
+      if (!existing) return false;
+      await classSvc.authorize({ namespace: existing.collectionName, operation: 'edit', user });
+      return svc.deleteObject(existing.collectionName, id);
     },
 
     createDataIndex: async (_, { field, unique = false }, { user }) => {
@@ -113,6 +135,16 @@ const resolvers = {
     dropIndex: async (_, { name }, { user }) => {
       requireAdminUser(user);
       return svc.dropIndex(name);
+    },
+
+    setClass: async (_, { namespace, readRoles, writeRoles, editRoles, app }, { user }) => {
+      requireAdminUser(user);
+      return classSvc.upsertClass(namespace, { readRoles, writeRoles, editRoles, app }, user.sub);
+    },
+
+    deleteClass: async (_, { namespace }, { user }) => {
+      requireAdminUser(user);
+      return classSvc.deleteClass(namespace);
     },
   },
 };
