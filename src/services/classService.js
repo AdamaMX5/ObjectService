@@ -15,6 +15,121 @@ function invalidate(namespace) {
   cache.delete(namespace);
 }
 
+function invalidateAll() {
+  cache.clear();
+}
+
+// Cross-instance cache invalidation via a MongoDB change stream on _classes.
+// The per-instance cache + local invalidate() only fix the writing instance;
+// other replicas would keep serving a stale (possibly more permissive) ACL until
+// their TTL expires — a fail-open window on ACL tightening. Watching _classes lets
+// every instance drop its cache the moment any class is created/updated/deleted,
+// regardless of which instance made the change. See issue #4.
+//
+// Change streams require a replica set. On standalone MongoDB the stream errors
+// with an "unsupported" code — that is permanent, so we stop and fall back to
+// TTL-bounded staleness (the prior behavior). Any OTHER error or a 'close'/'end'
+// (transient: failover, network blip, cursor killed) triggers a backoff reconnect
+// so the feature self-heals instead of silently degrading for the process lifetime.
+//
+// `watch` and the reconnect delays are injectable so the wiring is testable
+// without a replica set. The unconditional per-entry TTL in getClass remains the
+// ultimate backstop regardless of stream health.
+
+// MongoDB server error for "$changeStream is only supported on replica sets".
+const CHANGESTREAM_UNSUPPORTED_CODE = 40573;
+
+let classChangeStream = null;
+let reconnectTimer = null;
+let stopped = false;
+let watchFactory = null;
+let reconnectBaseMs = 1000;
+let reconnectMaxMs = 30000;
+let reconnectDelay = reconnectBaseMs;
+
+function isUnsupportedError(err) {
+  return Boolean(
+    err && (err.code === CHANGESTREAM_UNSUPPORTED_CODE || /only supported on replica sets/i.test(err.message || ''))
+  );
+}
+
+function scheduleReconnect() {
+  if (stopped || reconnectTimer || classChangeStream) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    openStream();
+  }, reconnectDelay);
+  // Don't keep the event loop alive just for the reconnect timer.
+  if (typeof reconnectTimer.unref === 'function') reconnectTimer.unref();
+  reconnectDelay = Math.min(reconnectDelay * 2, reconnectMaxMs);
+}
+
+function handleStreamDown(reason) {
+  classChangeStream = null;
+  if (!stopped) {
+    console.warn(`[classService] _classes change stream ${reason}; reconnecting`);
+    scheduleReconnect();
+  }
+}
+
+function openStream() {
+  if (stopped || classChangeStream) return;
+  try {
+    const stream = watchFactory();
+    classChangeStream = stream;
+    stream.on('change', () => invalidateAll());
+    stream.on('error', (err) => {
+      classChangeStream = null;
+      if (isUnsupportedError(err)) {
+        console.warn(
+          `[classService] change streams unsupported (standalone MongoDB); relying on TTL (${CACHE_TTL_MS}ms) cache: ${err.message}`
+        );
+        return; // permanent — do not retry
+      }
+      handleStreamDown(`error (${err.message})`);
+    });
+    stream.on('close', () => handleStreamDown('closed'));
+    stream.on('end', () => handleStreamDown('ended'));
+    reconnectDelay = reconnectBaseMs; // reset backoff after a successful (re)open
+    console.log('[classService] _classes change-stream cache invalidation active');
+  } catch (err) {
+    classChangeStream = null;
+    if (isUnsupportedError(err)) {
+      console.warn(`[classService] change streams unsupported; relying on TTL cache: ${err.message}`);
+      return;
+    }
+    handleStreamDown(`failed to open (${err.message})`);
+  }
+}
+
+function startCacheInvalidation({ watch, baseDelayMs, maxDelayMs } = {}) {
+  stopped = false;
+  watchFactory = watch || (() => ClassDefinition.watch());
+  if (baseDelayMs) reconnectBaseMs = baseDelayMs;
+  if (maxDelayMs) reconnectMaxMs = maxDelayMs;
+  reconnectDelay = reconnectBaseMs;
+  openStream();
+  return classChangeStream;
+}
+
+async function stopCacheInvalidation() {
+  stopped = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  const stream = classChangeStream;
+  classChangeStream = null;
+  if (stream) {
+    try {
+      stream.removeAllListeners?.();
+      await stream.close();
+    } catch {
+      // already closed / errored — nothing to do
+    }
+  }
+}
+
 async function getClass(namespace) {
   const cached = cache.get(namespace);
   if (cached && cached.expires > Date.now()) return cached.def;
@@ -119,4 +234,10 @@ module.exports = {
   authorize,
   decideAccess,
   invalidate,
+  invalidateAll,
+  startCacheInvalidation,
+  stopCacheInvalidation,
+  // Internal test seam — exposes the cache Map so the invalidation wiring can be
+  // verified without a replica set. Not part of the public service API.
+  _cache: cache,
 };
