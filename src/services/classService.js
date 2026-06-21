@@ -1,4 +1,5 @@
 const ClassDefinition = require('../models/ClassDefinition');
+const { hasAnyRole } = require('../utils/roles');
 
 // Maps the abstract operation to the role list that gates it.
 const OP_ROLE_FIELD = { read: 'readRoles', write: 'writeRoles', edit: 'editRoles' };
@@ -90,8 +91,7 @@ function decideAccess(def, operation, user, isApiKey = false) {
   if (!user) {
     return Object.assign(new Error(`Authentication required to ${operation} "${def.namespace}"`), { status: 401 });
   }
-  const roles = user.roles || [];
-  if (!roles.some((r) => allowed.includes(r))) {
+  if (!hasAnyRole(user, allowed)) {
     return Object.assign(
       new Error(`Role required to ${operation} "${def.namespace}": one of [${allowed.join(', ')}]`),
       { status: 403 }

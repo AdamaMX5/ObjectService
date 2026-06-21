@@ -1,6 +1,7 @@
 const { GraphQLScalarType, Kind } = require('graphql');
 const svc = require('../services/objectService');
 const classSvc = require('../services/classService');
+const { isAdmin } = require('../utils/roles');
 
 function parseLiteral(ast) {
   switch (ast.kind) {
@@ -33,7 +34,7 @@ function requireUser(user) {
 
 function requireAdminUser(user) {
   requireUser(user);
-  if (!user.roles?.includes('admin')) throw new Error('Admin role required');
+  if (!isAdmin(user)) throw new Error('Admin role required');
 }
 
 const resolvers = {

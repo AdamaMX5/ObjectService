@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const { isAdmin } = require('../utils/roles');
 
 let cachedPublicKey = null;
 
@@ -59,7 +60,7 @@ function requireAuth(req, res, next) {
 
 function requireAdmin(req, res, next) {
   requireAuth(req, res, () => {
-    if (!req.user?.roles?.includes('admin')) {
+    if (!isAdmin(req.user)) {
       console.warn(`[auth] Admin access denied — sub=${req.user?.sub} roles=${JSON.stringify(req.user?.roles)}`);
       return res.status(403).json({ error: 'Admin role required' });
     }

@@ -68,3 +68,11 @@ test('one matching role among several grants access', () => {
     null
   );
 });
+
+test('role matching is case-insensitive (issue #2)', () => {
+  // JWT carries upper-case roles, class is registered with lower-case roles.
+  assert.equal(decideAccess(channels, 'write', { roles: ['CHANNEL-ADMIN'] }, false), null);
+  assert.equal(decideAccess(channels, 'read', { roles: ['Employee'] }, false), null);
+  assert.equal(decideAccess(channels, 'edit', { roles: ['ADMIN'] }, false), null);
+  assert.equal(decideAccess(channels, 'write', { roles: ['EMPLOYEE'] }, false).status, 403);
+});
