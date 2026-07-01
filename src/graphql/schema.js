@@ -17,6 +17,9 @@ const typeDefs = `#graphql
     isPublic: Boolean!
     app: String
     tags: [String!]!
+    """Soft-delete timestamp (issue #10). null = live; a timestamp = soft-deleted."""
+    deletedAt: String
+    deletedBy: String
   }
 
   type ObjectList {
@@ -43,7 +46,7 @@ const typeDefs = `#graphql
     writeRoles: [String!]!
     editRoles: [String!]!
     """
-    Optional dot-path inside `data` naming an array of member user ids (JWT sub).
+    Optional dot-path inside \`data\` naming an array of member user ids (JWT sub).
     When set, a non-admin JWT caller may read/edit an object only if their sub is
     in that array (admin role and API-key bypass; public objects stay readable).
     """
@@ -56,8 +59,11 @@ const typeDefs = `#graphql
   }
 
   type Query {
-    """Get a single object by collection and ID."""
-    getObject(collection: String!, id: ID!): ObjectDocument
+    """
+    Get a single object by collection and ID.
+    includeDeleted: also return soft-deleted objects (honored for admins only).
+    """
+    getObject(collection: String!, id: ID!, includeDeleted: Boolean): ObjectDocument
 
     """
     List objects in a collection.
@@ -72,6 +78,8 @@ const typeDefs = `#graphql
       app: String
       tags: [String]
       refs: JSON
+      """Also include soft-deleted objects (honored for admins only)."""
+      includeDeleted: Boolean
     ): ObjectList!
 
     """
@@ -84,6 +92,8 @@ const typeDefs = `#graphql
       query: JSON!
       page: Int
       limit: Int
+      """Also include soft-deleted objects (honored for admins only)."""
+      includeDeleted: Boolean
     ): ObjectList!
 
     """List all collection names. Requires authentication."""
@@ -133,8 +143,14 @@ const typeDefs = `#graphql
       merge: Boolean
     ): ObjectDocument!
 
-    """Delete an object by ID. Requires authentication."""
+    """Soft-delete an object by ID (sets deletedAt; recoverable). Requires authentication."""
     deleteObject(id: ID!): Boolean!
+
+    """Restore a soft-deleted object by ID. Requires the same edit ACL as delete."""
+    restoreObject(id: ID!): ObjectDocument
+
+    """Permanently delete an object by ID (irreversible). Requires admin role."""
+    purgeObject(id: ID!): Boolean!
 
     """
     Create a compound index { collectionName, data.<field> } for efficient data queries.
