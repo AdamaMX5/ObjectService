@@ -1,20 +1,21 @@
 const ObjectDocument = require('../models/ObjectDocument');
+const { notDeletedFilter } = require('../utils/softDelete');
 
 // Names of indexes that must never be dropped
 const PROTECTED_INDEXES = new Set(['_id_']);
 
-async function getObject(collection, id) {
-  return ObjectDocument.findOne({ _id: id, collectionName: collection });
+async function getObject(collection, id, { includeDeleted = false } = {}) {
+  return ObjectDocument.findOne({ _id: id, collectionName: collection, ...notDeletedFilter(includeDeleted) });
 }
 
 // Lookup by id only — used to resolve a document's namespace for ACL checks
-// on mutations that address an object by id alone (update/patch/delete).
-async function getObjectById(id) {
-  return ObjectDocument.findById(id);
+// on mutations that address an object by id alone (update/patch/delete/restore).
+async function getObjectById(id, { includeDeleted = false } = {}) {
+  return ObjectDocument.findOne({ _id: id, ...notDeletedFilter(includeDeleted) });
 }
 
-async function listObjects(collection, { page = 1, limit = 20, isPublic, app, tags, refs, extraFilter } = {}) {
-  const filter = { collectionName: collection };
+async function listObjects(collection, { page = 1, limit = 20, isPublic, app, tags, refs, extraFilter, includeDeleted = false } = {}) {
+  const filter = { collectionName: collection, ...notDeletedFilter(includeDeleted) };
   if (isPublic !== undefined) filter.isPublic = isPublic;
   if (app) filter.app = app;
   if (tags?.length) filter.tags = { $all: tags };
@@ -39,8 +40,8 @@ async function listObjects(collection, { page = 1, limit = 20, isPublic, app, ta
 
 // Searches data fields with equality filters.
 // For indexed lookups on foreign keys use listObjects with refs instead.
-async function searchObjects(collection, query, { page = 1, limit = 20, isPublicOnly = false, extraFilter } = {}) {
-  const filter = { collectionName: collection };
+async function searchObjects(collection, query, { page = 1, limit = 20, isPublicOnly = false, extraFilter, includeDeleted = false } = {}) {
+  const filter = { collectionName: collection, ...notDeletedFilter(includeDeleted) };
   if (isPublicOnly) filter.isPublic = true;
 
   for (const [key, value] of Object.entries(query)) {
@@ -105,7 +106,33 @@ async function patchObject(collection, id, { data, refs, merge = true, updatedBy
   return doc.save();
 }
 
-async function deleteObject(collection, id) {
+// Soft-delete: stamps deletedAt/deletedBy instead of removing the document, so it
+// can be restored later (issue #10). The `deletedAt: null` guard makes this a no-op
+// on an already-deleted doc (→ returns false → route answers 404). Live docs and
+// legacy docs (field absent) both match `deletedAt: null`.
+async function deleteObject(collection, id, { deletedBy = null } = {}) {
+  const now = new Date();
+  const result = await ObjectDocument.findOneAndUpdate(
+    { _id: id, collectionName: collection, deletedAt: null },
+    { $set: { deletedAt: now, deletedBy, updatedBy: deletedBy } },
+    { new: true }
+  );
+  return !!result;
+}
+
+// Undelete: clears the soft-delete marker. Only matches a currently-deleted doc,
+// so restoring a live/unknown object returns null (→ route answers 404).
+async function restoreObject(collection, id, { updatedBy = null } = {}) {
+  return ObjectDocument.findOneAndUpdate(
+    { _id: id, collectionName: collection, deletedAt: { $ne: null } },
+    { $set: { deletedAt: null, deletedBy: null, updatedBy } },
+    { new: true }
+  );
+}
+
+// Hard delete — permanently removes the document (admin/internal only). Used for
+// purging soft-deleted objects. Matches regardless of soft-delete state.
+async function purgeObject(collection, id) {
   const result = await ObjectDocument.findOneAndDelete({ _id: id, collectionName: collection });
   return !!result;
 }
@@ -156,6 +183,8 @@ module.exports = {
   updateObject,
   patchObject,
   deleteObject,
+  restoreObject,
+  purgeObject,
   listCollections,
   dropCollection,
   listIndexes,

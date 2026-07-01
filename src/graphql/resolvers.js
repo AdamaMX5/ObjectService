@@ -41,9 +41,11 @@ const resolvers = {
   JSON: JSONScalar,
 
   Query: {
-    getObject: async (_, { collection, id }, { user }) => {
+    getObject: async (_, { collection, id, includeDeleted = false }, { user }) => {
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
-      const doc = await svc.getObject(collection, id);
+      // includeDeleted is a privileged view; the GraphQL context has no API-key
+      // notion, so it is honored for admins only (issue #10).
+      const doc = await svc.getObject(collection, id, { includeDeleted: includeDeleted && isAdmin(user) });
       if (!doc) return null;
       if (!doc.isPublic && !user) throw new Error('Authentication required to access private objects');
       // Per-object membership ACL (no-op unless the class defines membershipField).
@@ -51,7 +53,7 @@ const resolvers = {
       return doc;
     },
 
-    listObjects: async (_, { collection, page = 1, limit = 20, isPublic, app, tags, refs }, { user }) => {
+    listObjects: async (_, { collection, page = 1, limit = 20, isPublic, app, tags, refs, includeDeleted = false }, { user }) => {
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
       const filter = {};
       if (!user) {
@@ -64,10 +66,16 @@ const resolvers = {
       if (refs) filter.refs = refs;
 
       const extraFilter = await classSvc.membershipFilterFor({ namespace: collection, user });
-      return svc.listObjects(collection, { page, limit: Math.min(limit, 100), ...filter, extraFilter });
+      return svc.listObjects(collection, {
+        page,
+        limit: Math.min(limit, 100),
+        ...filter,
+        extraFilter,
+        includeDeleted: includeDeleted && isAdmin(user),
+      });
     },
 
-    searchObjects: async (_, { collection, query, page = 1, limit = 20 }, { user }) => {
+    searchObjects: async (_, { collection, query, page = 1, limit = 20, includeDeleted = false }, { user }) => {
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
       const extraFilter = await classSvc.membershipFilterFor({ namespace: collection, user });
       return svc.searchObjects(collection, query, {
@@ -75,6 +83,7 @@ const resolvers = {
         limit: Math.min(limit, 100),
         isPublicOnly: !user,
         extraFilter,
+        includeDeleted: includeDeleted && isAdmin(user),
       });
     },
 
@@ -130,7 +139,23 @@ const resolvers = {
       const existing = await svc.getObjectById(id);
       if (!existing) return false;
       await classSvc.authorizeObject({ namespace: existing.collectionName, operation: 'edit', user, doc: existing });
-      return svc.deleteObject(existing.collectionName, id);
+      return svc.deleteObject(existing.collectionName, id, { deletedBy: user.sub });
+    },
+
+    restoreObject: async (_, { id }, { user }) => {
+      requireUser(user);
+      // Load the (possibly deleted) doc so membership can still be checked against it.
+      const existing = await svc.getObjectById(id, { includeDeleted: true });
+      if (!existing) throw new Error('Object not found');
+      await classSvc.authorizeObject({ namespace: existing.collectionName, operation: 'edit', user, doc: existing });
+      return svc.restoreObject(existing.collectionName, id, { updatedBy: user.sub });
+    },
+
+    purgeObject: async (_, { id }, { user }) => {
+      requireAdminUser(user);
+      const existing = await svc.getObjectById(id, { includeDeleted: true });
+      if (!existing) return false;
+      return svc.purgeObject(existing.collectionName, id);
     },
 
     createDataIndex: async (_, { field, unique = false }, { user }) => {

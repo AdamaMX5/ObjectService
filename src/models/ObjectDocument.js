@@ -37,6 +37,16 @@ const objectDocumentSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    // Soft-delete marker (issue #10). null (or absent, for legacy docs) = live;
+    // a timestamp = soft-deleted. Reads exclude soft-deleted docs by default.
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
+    deletedBy: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -49,6 +59,8 @@ objectDocumentSchema.index({ collectionName: 1, createdAt: -1 });
 objectDocumentSchema.index({ collectionName: 1, isPublic: 1 });
 objectDocumentSchema.index({ collectionName: 1, app: 1 });
 objectDocumentSchema.index({ collectionName: 1, tags: 1 });
+// Supports the default "live only" filter (deletedAt: null) on list/get/search.
+objectDocumentSchema.index({ collectionName: 1, deletedAt: 1 });
 
 // Wildcard index covers ALL keys under refs (carId, userId, …) automatically.
 // MongoDB 7.0+ supports compound wildcard indexes; on older versions MongoDB
