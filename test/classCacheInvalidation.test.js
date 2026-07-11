@@ -110,3 +110,29 @@ test('invalidateAll empties the cache', () => {
   classSvc.invalidateAll();
   assert.equal(classSvc._cache.size, 0);
 });
+
+// Issue #6: getInvalidationStatus() is what /health reports, so it must reflect
+// whether the change stream is actually up rather than always claiming "active".
+test('getInvalidationStatus reflects stream health: active, degraded on unsupported error, active again after reconnect', async () => {
+  assert.equal(classSvc.getInvalidationStatus(), 'degraded-ttl-only'); // no stream started yet
+
+  const { watch, streams } = recordingFactory();
+  classSvc.startCacheInvalidation({ watch, baseDelayMs: 5, maxDelayMs: 10 });
+  assert.equal(classSvc.getInvalidationStatus(), 'active');
+
+  const err = Object.assign(
+    new Error('The $changeStream stage is only supported on replica sets'),
+    { code: 40573 }
+  );
+  streams[0].emit('error', err); // permanent — falls back to TTL, no retry
+  assert.equal(classSvc.getInvalidationStatus(), 'degraded-ttl-only');
+
+  await classSvc.stopCacheInvalidation();
+  assert.equal(classSvc.getInvalidationStatus(), 'degraded-ttl-only');
+
+  const retry = recordingFactory();
+  classSvc.startCacheInvalidation({ watch: retry.watch, baseDelayMs: 5, maxDelayMs: 10 });
+  assert.equal(classSvc.getInvalidationStatus(), 'active');
+
+  await classSvc.stopCacheInvalidation();
+});

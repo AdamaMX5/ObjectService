@@ -121,6 +121,13 @@ function startCacheInvalidation({ watch, baseDelayMs, maxDelayMs } = {}) {
   return classChangeStream;
 }
 
+// Observability for issue #6: lets /health report whether cross-instance cache
+// invalidation is actually running the change stream, or has silently degraded
+// to TTL-bounded staleness (standalone MongoDB, or an unrecovered stream error).
+function getInvalidationStatus() {
+  return classChangeStream ? 'active' : 'degraded-ttl-only';
+}
+
 async function stopCacheInvalidation() {
   stopped = true;
   if (reconnectTimer) {
@@ -332,6 +339,7 @@ module.exports = {
   invalidateAll,
   startCacheInvalidation,
   stopCacheInvalidation,
+  getInvalidationStatus,
   // Internal test seam — exposes the cache Map so the invalidation wiring can be
   // verified without a replica set. Not part of the public service API.
   _cache: cache,
