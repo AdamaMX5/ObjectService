@@ -10,7 +10,7 @@ const objectRoutes = require('./routes/objects');
 const adminRoutes = require('./routes/admin');
 const { setupGraphQL } = require('./graphql');
 const errorHandler = require('./middleware/errorHandler');
-const { startCacheInvalidation, stopCacheInvalidation } = require('./services/classService');
+const { startCacheInvalidation, stopCacheInvalidation, getInvalidationStatus } = require('./services/classService');
 
 async function startApp() {
   const app = express();
@@ -64,7 +64,12 @@ async function startApp() {
   });
 
   app.get('/health', (req, res) => {
-    res.json({ status: 'ok', service: 'ObjectService', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      service: 'ObjectService',
+      classCacheInvalidation: getInvalidationStatus(),
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.use('/objects', objectRoutes);
