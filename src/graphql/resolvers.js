@@ -2,6 +2,7 @@ const { GraphQLScalarType, Kind } = require('graphql');
 const svc = require('../services/objectService');
 const classSvc = require('../services/classService');
 const { isAdmin } = require('../utils/roles');
+const { assertNotReserved } = require('../utils/reservedNamespace');
 
 function parseLiteral(ast) {
   switch (ast.kind) {
@@ -42,6 +43,7 @@ const resolvers = {
 
   Query: {
     getObject: async (_, { collection, id, includeDeleted = false }, { user }) => {
+      assertNotReserved(collection);
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
       // includeDeleted is a privileged view; the GraphQL context has no API-key
       // notion, so it is honored for admins only (issue #10).
@@ -54,6 +56,7 @@ const resolvers = {
     },
 
     listObjects: async (_, { collection, page = 1, limit = 20, isPublic, app, tags, refs, includeDeleted = false }, { user }) => {
+      assertNotReserved(collection);
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
       const filter = {};
       if (!user) {
@@ -76,6 +79,7 @@ const resolvers = {
     },
 
     searchObjects: async (_, { collection, query, page = 1, limit = 20, includeDeleted = false }, { user }) => {
+      assertNotReserved(collection);
       await classSvc.authorize({ namespace: collection, operation: 'read', user });
       const extraFilter = await classSvc.membershipFilterFor({ namespace: collection, user });
       return svc.searchObjects(collection, query, {
@@ -111,6 +115,7 @@ const resolvers = {
   Mutation: {
     createObject: async (_, { collection, data, refs, isPublic = false, app, tags = [] }, { user }) => {
       requireUser(user);
+      assertNotReserved(collection);
       await classSvc.authorize({ namespace: collection, operation: 'write', user });
       return svc.createObject(collection, { data, refs, isPublic, app, tags, createdBy: user.sub });
     },
