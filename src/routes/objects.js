@@ -7,6 +7,18 @@ const svc = require('../services/objectService');
 const classSvc = require('../services/classService');
 const { isAdmin } = require('../utils/roles');
 const { resolveIncludeDeleted } = require('../utils/softDelete');
+const { assertNotReserved } = require('../utils/reservedNamespace');
+
+// Runs for every route with a :collection param (read and write alike), before
+// any auth/ACL middleware or handler — rejects `_`-prefixed namespaces (issue #7).
+router.param('collection', (req, res, next, collection) => {
+  try {
+    assertNotReserved(collection);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // GET /objects/:collection
 // Query params:
